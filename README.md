@@ -12,6 +12,9 @@ Drop your game in, press one button, get an APK.
 - **Two ways to build:** locally (`build.bat` / `build.sh`) or **in the cloud
   with GitHub Actions** (zero install: fork → push → download the APK).
 
+Full technical write-up (runtime choice, the MV audio-engine bugs and their
+fixes, build system, debugging): **[docs/TECHNICAL.md](docs/TECHNICAL.md)**.
+
 ---
 
 ## 1. Prepare your game in RPG Maker MV
@@ -148,6 +151,7 @@ fully decoded); deploy **unencrypted** (decryption costs CPU on every load).
 ```
 game.properties            # your game's name / package id / version
 build.bat, build.sh        # one-button local build
+docs/TECHNICAL.md          # full technical documentation
 .github/workflows/         # cloud build (fork → push → APK artifact)
 plugins/                   # the two MV plugins to add to your project
 tools/                     # offline asset optimizers (pngquant / ffmpeg)
