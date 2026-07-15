@@ -15,29 +15,36 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check that a game is present
+        id: check
         run: |
-          if [ ! -f app/src/main/assets/www/index.html ]; then
-            echo "::error::No game found — paste your RPG Maker MV 'Web browsers' export into app/src/main/assets/www/ (index.html must sit directly in that folder)."
-            exit 1
+          if [ -f app/src/main/assets/www/index.html ]; then
+            echo "has_game=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_game=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No game found — build skipped. Paste your RPG Maker MV 'Web browsers' export into app/src/main/assets/www/ (index.html must sit directly in that folder) and push again."
           fi
 
       - name: Set up JDK 17
+        if: steps.check.outputs.has_game == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
       - name: Install Android SDK packages
+        if: steps.check.outputs.has_game == 'true'
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-30" "build-tools;30.0.3" > /dev/null
 
       - name: Build debug APK (sideloads fine on the OUYA)
+        if: steps.check.outputs.has_game == 'true'
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK artifact
+        if: steps.check.outputs.has_game == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ouya-apk
