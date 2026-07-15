@@ -21,10 +21,20 @@ for d in se me bgs; do
         ffmpeg -v error -y -i "$f" -ac 1 -ar 22050 -c:a libvorbis -q:a 3 "$f.tmp.ogg" && mv "$f.tmp.ogg" "$f"
         echo "  $(basename "$f")"
     done
+    for f in "$AUDIO/$d"/*.m4a; do
+        [ -e "$f" ] || continue
+        ffmpeg -v error -y -i "$f" -ac 1 -ar 22050 -c:a aac -b:a 64k "$f.tmp.m4a" && mv "$f.tmp.m4a" "$f"
+        echo "  $(basename "$f")"
+    done
 done
 
 if [ -d "$AUDIO/bgm" ]; then
-    echo "=== bgm: stereo 44.1kHz q4 ==="
+    echo "=== bgm ==="
+    for f in "$AUDIO/bgm"/*.m4a; do
+        [ -e "$f" ] || continue
+        ffmpeg -v error -y -i "$f" -ar 44100 -c:a aac -b:a 128k "$f.tmp.m4a" && mv "$f.tmp.m4a" "$f"
+        echo "  $(basename "$f")"
+    done
     for f in "$AUDIO/bgm"/*.ogg; do
         [ -e "$f" ] || continue
         ffmpeg -v error -y -i "$f" -ar 44100 -c:a libvorbis -q:a 4 "$f.tmp.ogg" && mv "$f.tmp.ogg" "$f"
@@ -33,5 +43,5 @@ if [ -d "$AUDIO/bgm" ]; then
 fi
 
 echo
-echo "[OK] Done. If you use OuyaAudioFix's 'Force OGG' (default), you can now"
-echo "     DELETE every .m4a file from the audio folders as well."
+echo "[OK] Done. With OuyaAudioFix's default formats (BGM=m4a, SFX=ogg) you can"
+echo "     now DELETE audio/bgm/*.ogg and audio/se|me|bgs/*.m4a as well."

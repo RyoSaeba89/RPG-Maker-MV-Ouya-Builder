@@ -1,11 +1,16 @@
 /*:
- * @plugindesc (v3.0) OUYA / old-Android audio stability & performance fix.
+ * @plugindesc (v3.1) OUYA / old-Android audio stability & performance fix.
  * @author ryo / Ouya Saviors
  *
- * @param Force OGG
- * @desc Force .ogg audio even on Android (Crosswalk decodes Vorbis fine).
- * Lets you delete every .m4a duplicate from audio/. YES/NO
- * @default YES
+ * @param BGM Format
+ * @desc M4A or OGG. Keep M4A: streamed BGM in AAC goes through the
+ * Android HARDWARE decoder; OGG is decoded on the CPU.
+ * @default M4A
+ *
+ * @param SFX Format
+ * @desc OGG or M4A, for SE/ME/BGS (WebAudio decodes both on the CPU).
+ * OGG avoids the AAC priming gap and keeps BGS loop tags.
+ * @default OGG
  *
  * @param HTML5 BGM
  * @desc Stream BGM through HTML5 Audio instead of decoding the whole
@@ -25,82 +30,123 @@
  * @help
  * Replaces OuyaAudioFix v2 (and the old ForceHTML5Audio.js).
  *
+ * AUDIO FORMATS — WHY THE SPLIT DEFAULT (M4A bgm / OGG sfx)
+ *
+ *   RPG Maker MV forces .m4a on every mobile device. Half of that reason
+ *   is iOS (Safari cannot play ogg at all); the half that matters on the
+ *   OUYA is that an <audio> element playing AAC uses the Android
+ *   HARDWARE decoder (MediaCodec), while ogg vorbis is decoded in
+ *   software on the CPU. Since this plugin streams BGM through HTML5
+ *   Audio, keeping BGM in .m4a offloads the whole music decode to the
+ *   Tegra 3's media block — CPU budget the game sorely needs.
+ *
+ *   SE/ME/BGS go through WebAudio's decodeAudioData, which is ALWAYS a
+ *   software decode, whatever the format. There .ogg is the better
+ *   choice: no AAC "priming samples" gap at the start of each sound,
+ *   and the LOOPSTART/LOOPLENGTH tags used by looping BGS survive.
+ *
+ *   With the defaults you can DELETE from your deployment:
+ *     audio/bgm/*.ogg  and  audio/se|me|bgs/*.m4a
+ *   (about half of your audio payload).
+ *
  * WHAT IT FIXES
  *
- * 1. "SEs go mute until the game is restarted"
- *    - The core engine fades the WebAudio MASTER gain to 0 whenever the
- *      page reports itself hidden (visibilitychange). On the OUYA the
- *      touchpad / focus stealing can leave that gain stuck at 0: every
- *      SE/ME/BGS is silent while the BGM (HTML5 Audio) keeps playing.
- *      This plugin disables that mute-on-hide fade and runs a watchdog
- *      that resumes a suspended AudioContext and snaps the master gain
- *      back to its nominal value if it ever drifts.
- *    - The core engine also ignores ALL audio decode errors
- *      (decodeAudioData has no error callback): under memory pressure
- *      SEs silently stop playing forever. This plugin adds the error
- *      callback and retries the decode once.
+ * 1. "Sounds go mute until the game is restarted"
+ *    - The engine fades the WebAudio MASTER gain to 0 whenever the page
+ *      reports itself hidden (visibilitychange), and Html5Audio (BGM)
+ *      sets its element volume straight to 0. On the OUYA the touchpad /
+ *      focus stealing can leave either stuck muted. This plugin disables
+ *      both mute-on-hide paths and runs a watchdog that resumes a
+ *      suspended AudioContext and snaps the master gain back if it
+ *      drifts.
+ *    - The engine also ignores ALL audio decode errors (decodeAudioData
+ *      has no error callback): under memory pressure SEs silently stop
+ *      playing forever. This plugin adds the error callback and retries
+ *      the decode once.
  *
  * 2. "SEs get cut off in the middle"
- *    - The core engine stops each SE with a setTimeout computed once at
- *      start time; when the audio hardware falls behind (frequent on the
+ *    - The engine stops each SE with a setTimeout computed once at start
+ *      time; when the audio hardware falls behind (frequent on the
  *      Tegra 3), the timer fires early and truncates the sound. This
  *      plugin uses the native 'onended' event instead.
  *
  * 3. Performance / RAM
- *    - The core engine re-downloads and re-decodes the OGG of every SE
- *      on EVERY play. This plugin keeps an LRU cache of decoded SEs:
- *      repeat plays are instant and allocation-free.
+ *    - The engine re-downloads and re-decodes the file of every SE on
+ *      EVERY play. This plugin keeps an LRU cache of decoded SEs: repeat
+ *      plays start instantly, allocation-free, on the same frame.
  *    - BGM is streamed via HTML5 Audio instead of being decoded fully
  *      into RAM (a 3-minute stereo BGM is ~60 MB of decoded PCM!).
- *    - The stereo panner node is skipped when a sound has no pan (the
- *      vast majority), removing one audio node per SE.
+ *    - The panner node is skipped when a sound has no pan (the vast
+ *      majority), removing one audio node per SE.
  *    - Audio nodes are explicitly disconnected when removed (the v2
  *      memory-leak fix).
- *    - Simultaneous SEs are capped (default 6) and the same SE triggered
- *      twice in the same frame plays only once.
+ *    - Simultaneous SEs are capped (default 6) and the same SE
+ *      re-triggered within 32ms plays only once.
  *
  * NOTES
  *    - Works with the stock MV 1.5.x / 1.6.x core scripts.
  *    - Keep AudioUnlockScreen.js at the TOP of the plugin list; this
  *      plugin can go anywhere below it.
- *    - With "Force OGG" ON you can delete every .m4a file from your
- *      deployment's audio/ folders and halve its audio size.
+ *    - If your deployment only contains .m4a files (old mobile export),
+ *      set SFX Format = M4A.
  */
 
 (function() {
 
     var params = PluginManager.parameters('OuyaAudioFix');
-    var forceOgg = String(params['Force OGG'] || 'YES').toUpperCase() !== 'NO';
+    var bgmExt = String(params['BGM Format'] || 'M4A').toUpperCase() === 'OGG' ? '.ogg' : '.m4a';
+    var sfxExt = String(params['SFX Format'] || 'OGG').toUpperCase() === 'M4A' ? '.m4a' : '.ogg';
     var html5Bgm = String(params['HTML5 BGM'] || 'YES').toUpperCase() !== 'NO';
     var maxSe = Math.max(1, Number(params['Max Concurrent SE'] || 6));
     var seCacheSize = Math.max(0, Number(params['SE Cache Size'] || 24));
 
     //=========================================================================
-    // 1. Codec / streaming policy
+    // 1. Codec / streaming policy.
+    //    BGM keeps .m4a by default: streamed AAC uses the Android hardware
+    //    decoder. SE/ME/BGS use .ogg: WebAudio decodes on the CPU either way,
+    //    and ogg has no AAC priming gap + keeps BGS loop tags.
     //=========================================================================
 
-    if (forceOgg) {
-        AudioManager.audioFileExt = function() {
-            return '.ogg';
-        };
-    }
+    // Replaces the core createBuffer to pick the extension PER FOLDER.
+    // (Reimplemented rather than aliased because the stock version computes
+    // the url internally; covers both MV 1.5 and 1.6+ variants.)
+    AudioManager.createBuffer = function(folder, name) {
+        var ext = (folder === 'bgm') ? bgmExt : sfxExt;
+        var url = this._path + folder + '/' + encodeURIComponent(name) + ext;
+        if (this.shouldUseHtml5Audio() && folder === 'bgm') {
+            if (this._blobUrl) Html5Audio.setup(this._blobUrl);
+            else Html5Audio.setup(url);
+            return Html5Audio;
+        } else {
+            var audio = new WebAudio(url);
+            if (this._callCreationHook) this._callCreationHook(audio); // MV 1.6+
+            return audio;
+        }
+    };
+
+    // Only remaining core caller is the encrypted-BGM HTML5 path, which is
+    // BGM-only — so this must return the BGM extension.
+    AudioManager.audioFileExt = function() {
+        return bgmExt;
+    };
 
     AudioManager.shouldUseHtml5Audio = function() {
         return html5Bgm;
     };
 
     //=========================================================================
-    // 2. Kill the mute-on-hide master fade (leaves the master gain stuck
-    //    at 0 after OUYA touchpad focus loss -> "all SEs mute until relaunch")
+    // 2. Kill both mute-on-hide paths (they can stay stuck at volume 0 after
+    //    OUYA touchpad focus loss -> "audio mute until relaunch")
     //=========================================================================
 
     WebAudio._shouldMuteOnHide = function() {
         return false;
     };
-    if (typeof Html5Audio !== 'undefined' && Html5Audio._shouldMuteOnHide) {
-        Html5Audio._shouldMuteOnHide = function() {
-            return false;
-        };
+    if (typeof Html5Audio !== 'undefined') {
+        // Html5Audio._onHide sets element volume straight to 0 without any
+        // _shouldMuteOnHide check, so neutralize the handlers themselves.
+        Html5Audio._onHide = function() {};
+        Html5Audio._onShow = function() {};
     }
 
     //=========================================================================
@@ -113,7 +159,8 @@
             if (!ctx) return;
             if ((ctx.state === 'suspended' || ctx.state === 'interrupted') &&
                     typeof ctx.resume === 'function') {
-                ctx.resume();
+                var p = ctx.resume();
+                if (p && p.catch) p.catch(function() {});
             }
             var master = WebAudio._masterGainNode;
             var target = (typeof WebAudio._masterVolume === 'number') ? WebAudio._masterVolume : 1;
@@ -132,7 +179,7 @@
     // 4. LRU cache of decoded SE buffers (no re-download / re-decode per play)
     //=========================================================================
 
-    var seCache = {};     // url -> {buffer, totalTime, loopStart, loopLength}
+    var seCache = {};      // url -> {buffer, totalTime, loopStart, loopLength}
     var seCacheOrder = []; // LRU, most recently used last
 
     function isSeUrl(url) {
@@ -175,6 +222,18 @@
             this._onLoad();
         } else {
             _WebAudio_load.call(this, url);
+        }
+    };
+
+    // The synchronous cache path breaks the stock contract that a listener
+    // added right after createBuffer() still fires: honor it by calling
+    // immediately when the buffer is already ready.
+    var _WebAudio_addLoadListener = WebAudio.prototype.addLoadListener;
+    WebAudio.prototype.addLoadListener = function(listener) {
+        if (this.isReady()) {
+            listener();
+        } else {
+            _WebAudio_addLoadListener.call(this, listener);
         }
     };
 
@@ -283,18 +342,18 @@
     };
 
     //=========================================================================
-    // 9. SE concurrency cap + same-frame dedupe
+    // 9. SE concurrency cap + burst dedupe
     //=========================================================================
 
-    var lastSePlayFrame = {};
+    var lastSePlayTime = {};
     var _AudioManager_playSe = AudioManager.playSe;
     AudioManager.playSe = function(se) {
         if (se && se.name) {
-            // parallel events love firing the same SE on the same frame;
+            // parallel events love firing the same SE simultaneously;
             // playing it once is enough (and saves a whole audio chain)
-            var frame = Graphics.frameCount;
-            if (lastSePlayFrame[se.name] === frame) return;
-            lastSePlayFrame[se.name] = frame;
+            var now = Date.now();
+            if (now - (lastSePlayTime[se.name] || 0) < 32) return;
+            lastSePlayTime[se.name] = now;
 
             this._seBuffers = this._seBuffers.filter(function(audio) {
                 return audio.isPlaying();

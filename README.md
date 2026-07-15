@@ -30,14 +30,18 @@ Drop your game in, press one button, get an APK.
   Chromium on Android 4.x: the title screen asks the player to *press a
   button*, then *touch the touchpad*, which legitimately unlocks WebAudio and
   forces gamepad focus back to the game.
-- **`OuyaAudioFix.js` (v3)** — fixes the engine bugs that made sound effects
-  go **mute until the game was restarted** (master-gain stuck at 0 after
-  focus loss + silent `decodeAudioData` failures), stops SEs from being
-  truncated when the hardware lags (native `onended` instead of a wall-clock
-  timer), caches decoded SEs (no re-download/re-decode on every play),
-  streams BGM over HTML5 Audio to save RAM, and caps simultaneous SEs.
-  With its default **Force OGG** setting you can delete every `.m4a`
-  duplicate from your deployment and halve its audio size.
+- **`OuyaAudioFix.js` (v3.1)** — fixes the engine bugs that made sounds
+  go **mute until the game was restarted** (master-gain / BGM volume stuck
+  at 0 after focus loss + silent `decodeAudioData` failures), stops SEs from
+  being truncated when the hardware lags (native `onended` instead of a
+  wall-clock timer), caches decoded SEs (no re-download/re-decode on every
+  play), streams BGM over HTML5 Audio to save RAM, and caps simultaneous SEs.
+  Its default audio formats are deliberate: **BGM stays `.m4a`** (streamed
+  AAC goes through the Android *hardware* decoder — ogg would burn CPU),
+  while **SE/ME/BGS use `.ogg`** (WebAudio decodes on the CPU either way,
+  and ogg has no AAC priming gap and keeps BGS loop tags). With these
+  defaults you can delete `audio/bgm/*.ogg` and `audio/se|me|bgs/*.m4a`
+  from your deployment — about half of the audio payload.
 
 ---
 
@@ -130,8 +134,8 @@ optimizers (no TinyPNG account needed):
 | `optimize-audio.(bat\|sh) <game>/audio` | [ffmpeg](https://ffmpeg.org) | SE/ME/BGS → mono 22.05 kHz (4× less decoded RAM), BGM → sane bitrate |
 
 Run them on a **copy** of your project (they re-encode in place), then deploy.
-With `OuyaAudioFix`'s **Force OGG** on (default), also delete every `.m4a`
-from the deployed `audio/` folders.
+With `OuyaAudioFix`'s default formats (BGM = m4a, SFX = ogg), also delete
+`audio/bgm/*.ogg` and `audio/se|me|bgs/*.m4a` from the deployed folders.
 
 Rules of thumb for OUYA-friendly games: avoid weather effects, fullscreen
 animated pictures and huge tilesets; keep BGS loops short (they live in RAM
