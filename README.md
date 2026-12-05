@@ -7,8 +7,8 @@ Drop your game in, press one button, get an APK.
 - **Runtime:** Crosswalk `23.53.589.4` (**Chromium 53**, embedded — no separate
   runtime app), newer than the Chromium 44 template historically used by the
   community. Validated on real OUYA hardware (Android 4.1.2, Tegra 3).
-- **Includes** the two OUYA plugins (`AudioUnlockScreen.js`,
-  `OuyaAudioFix.js` v3) and offline asset-optimization scripts.
+- **Includes** the OUYA plugins (`AudioUnlockScreen.js`,
+  `OuyaAudioFix.js` v3, optional `OuyaSoundPool.js`) and offline asset-optimization scripts.
 - **Two ways to build:** locally (`build.bat` / `build.sh`) or **in the cloud
   with GitHub Actions** (zero install: fork → push → download the APK).
 
@@ -33,6 +33,12 @@ fixes, build system, debugging): **[docs/TECHNICAL.md](docs/TECHNICAL.md)**.
   Chromium on Android 4.x: the title screen asks the player to *press a
   button*, then *touch the touchpad*, which legitimately unlocks WebAudio and
   forces gamepad focus back to the game.
+- **`OuyaSoundPool.js` (optional, v1.0)** — plays sound effects with
+  Android's native audio instead of WebAudio: decoded once by Android at
+  startup, no WebAudio decoding in the game's process, low latency; volume,
+  pan and pitch kept, WebAudio fallback for anything it doesn't have
+  (encrypted audio). Put it **below** `OuyaAudioFix`. Only works inside this
+  wrapper (does nothing in a browser).
 - **`OuyaAudioFix.js` (v3.1)** — fixes the engine bugs that made sounds
   go **mute until the game was restarted** (master-gain / BGM volume stuck
   at 0 after focus loss + silent `decodeAudioData` failures), stops SEs from
@@ -96,6 +102,13 @@ keyPassword=...
 > with forward slashes (`sdk.dir=C:/Users/you/AppData/Local/Android/Sdk`) —
 > backslashes silently corrupt `.properties` files.
 
+> **Debug ⇄ release = saves lost.** The debug and release APKs are signed
+> with different keys, so switching from one to the other means
+> uninstalling, which **erases the player's saves** (localStorage). Pick one
+> and stick to it, and keep your `.jks` + passwords safe: without them you
+> can never ship an update that installs over the old one. To carry saves
+> across anyway, see [docs/TECHNICAL.md §6](docs/TECHNICAL.md#6-saves-and-signing).
+
 ### Install on the console
 
 ```
@@ -105,6 +118,10 @@ adb install -r dist/game-debug.apk
 
 The game appears in the OUYA **PLAY** menu (the manifest already carries
 `tv.ouya.intent.category.GAME` and the `tv.ouya.icon` tile).
+
+**Controls:** the OUYA pad works with MV's own gamepad support (O = OK,
+A = cancel, U = shift, Y = menu, d-pad / left stick = move). The controller's
+**Menu** button is sent to the game as **Escape** (MV: open the menu / cancel).
 
 ---
 
@@ -118,10 +135,14 @@ The OUYA has limited processing power. Alongside the two core plugins, use:
    rendering; removes the input lag / stutter when the game drops below 60 FPS.
 
 This wrapper also ships an `xwalk-command-line` asset with
-`--ignore-gpu-blacklist`: the Tegra 3 is on Chromium's GPU blacklist, and
-without the flag the game can silently fall back to slow software rendering.
-If you ever suspect the flag causes trouble on other devices, just delete
-`app/src/main/assets/xwalk-command-line`.
+`--ignore-gpu-blacklist --disable-canvas-aa`: the Tegra 3 is on Chromium's
+GPU blacklist (without the flag drawing can silently fall back to slow
+software), and on the OUYA MV draws with PIXI's **canvas** renderer (WebGL is
+not available there, see TECHNICAL §4), where turning off canvas
+antialiasing measured **+39 % fps**. If you ever suspect a flag causes
+trouble on other devices, edit or delete
+`app/src/main/assets/xwalk-command-line` (it must keep **LF** line endings —
+`.gitattributes` enforces it).
 
 ---
 
@@ -153,14 +174,15 @@ game.properties            # your game's name / package id / version
 build.bat, build.sh        # one-button local build
 docs/TECHNICAL.md          # full technical documentation
 .github/workflows/         # cloud build (fork → push → APK artifact)
-plugins/                   # the two MV plugins to add to your project
-tools/                     # offline asset optimizers (pngquant / ffmpeg)
+plugins/                   # the MV plugins to add to your project
+tools/                     # asset optimizers (pngquant / ffmpeg) + console debug tools
 app/
 ├─ libs/xwalk_core_library-23.53.589.4.aar   # Crosswalk runtime (committed)
 └─ src/main/
    ├─ assets/www/          # ← paste your MV web export here
    ├─ assets/xwalk-command-line
-   ├─ java/…/MainActivity.java               # thin XWalkView shell
+   ├─ java/…/MainActivity.java               # thin XWalkView shell (+ Menu key)
+   ├─ java/…/SoundBridge.java                # native SE player for OuyaSoundPool.js
    └─ res/                 # icons to replace + OUYA tile
 ```
 

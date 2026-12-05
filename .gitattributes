@@ -1,0 +1,4 @@
+# Crosswalk reads this file byte for byte: a CRLF checkout (core.autocrlf on Windows) turns the last
+# switch into "--switch<CR>", which Chromium ignores. Keep it LF everywhere.
+app/src/main/assets/xwalk-command-line text eol=lf
+*.sh text eol=lf

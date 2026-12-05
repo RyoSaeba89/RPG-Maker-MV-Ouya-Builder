@@ -41,13 +41,26 @@ Crosswalk's `XWalkViewDelegate.readCommandLine` reads Chromium switches from
 an `xwalk-command-line` file in the APK assets. This wrapper ships:
 
 ```
-xwalk --ignore-gpu-blacklist
+xwalk --ignore-gpu-blacklist --disable-canvas-aa
 ```
 
-The **Tegra 3 is on Chromium's GPU blacklist**; without the flag the runtime
-can silently fall back to software rendering, which is catastrophic for
-PIXI/WebGL. If you ever suspect the flag causes trouble on a different
-device, delete the file — everything else keeps working.
+- The **Tegra 3 is on Chromium's GPU blacklist**; without
+  `--ignore-gpu-blacklist` the runtime can silently fall back to software
+  drawing.
+- `--disable-canvas-aa`: on the OUYA, MV renders through PIXI's canvas
+  renderer (§4), and Chromium antialiases every rotated/scaled `drawImage`.
+  Turning that off measured **+39 % fps** (24.6 → 34.2 fps on a canvas
+  stress test: 2 full-screen layers + 100 rotated sprites, Crosswalk 23 on
+  an OUYA). Edges of rotated sprites are a little less smooth. Other 2D
+  canvas switches were measured and rejected: `--disable-accelerated-2d-canvas`
+  and `--force-display-list-2d-canvas` both fall back to software drawing
+  (~4 fps).
+
+**The file must use LF line endings.** Crosswalk reads it byte for byte: with
+CRLF (what Git produces on Windows with `core.autocrlf=true`) the last switch
+becomes `--switch\r` and Chromium silently ignores it. `.gitattributes`
+forces LF for this file. If you ever suspect a flag causes trouble on a
+different device, delete the file — everything else keeps working.
 
 ### The Java shell (`MainActivity`)
 
@@ -61,7 +74,13 @@ once the bundled runtime is initialized, and there we:
 - load `file:///android_asset/www/index.html` fullscreen/immersive with
   `FLAG_KEEP_SCREEN_ON`, and forward `onResume/onPause/onDestroy` to the
   `XWalkView` (`pauseTimers()` on pause, so the game halts cleanly when the
-  console goes to the menu).
+  console goes to the menu);
+- map the controller's **Menu** button to **Escape** (MV's "menu / cancel").
+  The OUYA delivers a Menu press as a down+up pair at release time and MV
+  samples keys once per frame, so Escape is held for 100 ms;
+- expose `SoundBridge` as `window.OuyaAudio` for `OuyaSoundPool.js` (§3.7).
+  It loads nothing until the plugin asks, so games without the plugin pay
+  nothing.
 
 ---
 
@@ -229,10 +248,37 @@ unmodified from the original plugin repo.
 
 ---
 
+### 3.7 `OuyaSoundPool.js` + `SoundBridge` — native sound effects (optional)
+
+The plugin calls `OuyaAudio.preload('audio/se')`; `SoundBridge` then loads
+every `.ogg`/`.m4a` under `www/audio/se` in a background thread and
+`AudioManager.playSe` / `playStaticSe` play through it (volume × SE volume ×
+master volume, pan, pitch as playback rate). Anything it doesn't have
+(encrypted `.rpgmvo`, a failed load) falls back to WebAudio; `stopSe` stops
+both.
+
+- **Short sounds → `SoundPool`.** Decoded once by Android, low latency.
+- **Sounds longer than 1.9 s → `MediaCodec` + `AudioTrack`.** On the OUYA
+  (Android 4.1) SoundPool decodes into a 1 MB cache that overflows on
+  anything longer than about **2 seconds, whatever the format** (16 kHz mono
+  overflows like 44.1 kHz): logcat says `AudioCache: Heap size overflow`, the
+  load still reports success, and the sound plays silent. So longer sounds
+  are decoded to PCM with `MediaCodec` at startup (capped at 4 MB each,
+  24 MB in total, in the Java heap) and each play streams them through its own
+  small `AudioTrack`.
+
+Measured on an OUYA with a 109-sound MV game: 89 sounds in SoundPool, 20
+decoded for AudioTrack (5.8 MB), no overflow.
+
+---
+
 ## 4. Performance guidance (Tegra 3, 1 GB shared RAM)
 
-- **Keep WebGL on.** The `--ignore-gpu-blacklist` flag (§1) exists because
-  MV's `ShaderTilemap` is fast in WebGL and terrible in the canvas fallback.
+- **WebGL is not available on the OUYA in this runtime.** Measured on the
+  console: `Graphics.isWebGL()` is `false` and PIXI uses its
+  `CanvasRenderer`. Crosswalk 23's WebGL requires `OES_packed_depth_stencil`,
+  which the Tegra 3 driver lacks. So the 2D canvas path is the one to optimize
+  (`--disable-canvas-aa`, §1), and canvas-heavy effects cost the most.
 - **Community plugins:** `KODERA_optimization.js` (faster core internals) and
   Yanfly's `YEP_FpsSynchOption.js` (decouples engine updates from rendering —
   removes the input-lag spiral when dropping below 60 fps).
@@ -264,6 +310,47 @@ adb install -r dist/game-debug.apk
   (Chromium's own pipeline still plays the audio).
 - The OUYA's `HypervisorService` watchdog force-stops apps flooded with
   synthetic `adb shell input` events — test with a real controller.
+- `tools/cdp-eval.mjs` evaluates JS in the running game from the command
+  line (debug APK, Node 22+):
+  ```sh
+  adb forward tcp:9222 localabstract:<package.id>_devtools_remote
+  node tools/cdp-eval.mjs "Graphics.isWebGL() + ' ' + SceneManager._scene.constructor.name"
+  ```
+- `tools/diag.sh` samples, once per second, CPU per core, CPU/GPU/memory
+  clocks, memory-controller load, temperature, free RAM and the busiest
+  threads of the game, to find what limits the frame rate (needs root):
+  ```sh
+  adb push tools/diag.sh /data/local/tmp/
+  printf 'sh /data/local/tmp/diag.sh <package.id> 60\nexit\n' | adb shell su
+  adb pull /data/local/tmp/diag.txt
+  ```
+  (On the OUYA, `su -c` does not work: pipe the commands into `su`.) Note that
+  Android's `top` reports a thread's CPU % out of all 4 cores: 25 % = one
+  core saturated.
+
+---
+
+## 6. Saves and signing
+
+MV saves to `localStorage`. For a `file://` page, Crosswalk keeps it in
+`/data/data/<package.id>/app_xwalkcore/Default/Local Storage/file__0.localstorage`
+(an SQLite file). Debug and release APKs are signed with different keys, so
+going from one to the other requires an uninstall, which deletes that file.
+To carry saves over (root needed):
+
+1. Before uninstalling, copy the `.localstorage` file to `/sdcard`, then
+   `adb pull` it to the PC.
+2. Install the new APK and **don't launch it yet**.
+3. Recreate `app_xwalkcore/Default/Local Storage/`, copy the file back, and
+   give the folders and the file to the app's user (`ls -ln /data/data/` shows
+   its uid): `chown <uid>.<uid> app_xwalkcore app_xwalkcore/Default
+   "app_xwalkcore/Default/Local Storage" "…/file__0.localstorage"`.
+   If `app_xwalkcore` stays owned by root, Crosswalk cannot unpack its
+   resources there and the game crashes at startup with
+   `Check failed: base::i18n::InitializeICU()`.
+
+Keep the release `.jks` and its passwords: every update must be signed with
+the same key to install over the previous version (and keep its saves).
 
 ---
 

@@ -1,1 +1,1 @@
-xwalk --ignore-gpu-blacklist
+xwalk --ignore-gpu-blacklist --disable-canvas-aa
