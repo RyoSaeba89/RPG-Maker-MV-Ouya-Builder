@@ -7,8 +7,8 @@ Drop your game in, press one button, get an APK.
 - **Runtime:** Crosswalk `23.53.589.4` (**Chromium 53**, embedded — no separate
   runtime app), newer than the Chromium 44 template historically used by the
   community. Validated on real OUYA hardware (Android 4.1.2, Tegra 3).
-- **Includes** the OUYA plugins (`AudioUnlockScreen.js`,
-  `OuyaAudioFix.js` v3, optional `OuyaSoundPool.js`) and offline asset-optimization scripts.
+- **No plugin to install:** the app adds its own scripts to your untouched export: WebGL rendering tuned for the
+  Tegra 3, all sound played by Android, pad focus at launch, no touchpad screen.
 - **Two ways to build:** locally (`build.bat` / `build.sh`) or **in the cloud
   with GitHub Actions** (zero install: fork → push → download the APK).
 
@@ -19,42 +19,22 @@ fixes, build system, debugging): **[docs/TECHNICAL.md](docs/TECHNICAL.md)**.
 
 ## 1. Prepare your game in RPG Maker MV
 
-1. Copy `plugins/AudioUnlockScreen.js` and `plugins/OuyaAudioFix.js` into your
-   project's `js/plugins/` and enable them in the Plugin Manager.
-   **`AudioUnlockScreen` must be at the very TOP of the list.**
-2. **Turn OFF the `MadeWithMV` plugin** (it conflicts with the audio unlock).
-3. *(Recommended)* Run the asset optimizers on your project
+1. *(Recommended)* Run the asset optimizers on your project
    (see [Asset optimization](#4-asset-optimization) below).
-4. Deploy with **File → Deployment → Web browsers**.
+2. Deploy with **File → Deployment → Web browsers**.
 
-### What the plugins do
-
-- **`AudioUnlockScreen.js`** — works around the strict media policy of
-  Chromium on Android 4.x: the title screen asks the player to *press a
-  button*, then *touch the touchpad*, which legitimately unlocks WebAudio and
-  forces gamepad focus back to the game.
-- **`OuyaSoundPool.js` (optional, v1.0)** — plays sound effects with
-  Android's native audio instead of WebAudio: decoded once by Android at
-  startup, no WebAudio decoding in the game's process, low latency; volume,
-  pan and pitch kept, WebAudio fallback for anything it doesn't have
-  (encrypted audio). Put it **below** `OuyaAudioFix`. Only works inside this
-  wrapper (does nothing in a browser).
-- **`OuyaAudioFix.js` (v3.1)** — fixes the engine bugs that made sounds
-  go **mute until the game was restarted** (master-gain / BGM volume stuck
-  at 0 after focus loss + silent `decodeAudioData` failures), stops SEs from
-  being truncated when the hardware lags (native `onended` instead of a
-  wall-clock timer), caches decoded SEs (no re-download/re-decode on every
-  play), streams BGM over HTML5 Audio to save RAM, and caps simultaneous SEs.
-  Its default audio formats are deliberate: **BGM stays `.m4a`** (streamed
-  AAC goes through the Android *hardware* decoder — ogg would burn CPU),
-  while **SE/ME/BGS use `.ogg`** (WebAudio decodes on the CPU either way,
-  and ogg has no AAC priming gap and keeps BGS loop tags). With these
-  defaults you can delete `audio/bgm/*.ogg` and `audio/se|me|bgs/*.m4a`
-  from your deployment — about half of the audio payload.
+That is all. If your game still has this builder's older plugins (`AudioUnlockScreen`, `OuyaAudioFix`,
+`OuyaSoundPool`), they are ignored. `TDDP_PreloadManager` is ignored too: it loads everything in advance, which the
+OUYA's memory cannot take, and stops the game when its index file is missing. A missing picture no longer stops the
+game: it is shown empty and named in the log (`adb logcat`).
 
 ---
 
 ## 2. Configure & build
+
+**Shortest way:** drop your export folder on `build.bat` (or `build.bat "C:\path\to\export"`,
+`./build.sh /path/to/export`). The app's name and package id come from the game's title; to choose them, put a
+copy of `game.properties` in the export folder. The icons are those of step 3 below. The manual way:
 
 1. Paste your web export into **`app/src/main/assets/www/`** so that
    `index.html` sits directly in that folder (delete `PUT_YOUR_GAME_HERE.txt`).
@@ -127,22 +107,16 @@ A = cancel, U = shift, Y = menu, d-pad / left stick = move). The controller's
 
 ## 3. Performance plugins (recommended)
 
-The OUYA has limited processing power. Alongside the two core plugins, use:
+The OUYA has limited processing power. You can add to your project:
 
 1. **`KODERA_optimization.js`** *(Mariusz 'koder' Chwalba)* — replaces core
    engine pieces with faster counterparts. Big FPS gain on weak hardware.
 2. **`YEP_FpsSynchOption.js`** *(Yanfly)* — decouples engine updates from
    rendering; removes the input lag / stutter when the game drops below 60 FPS.
 
-This wrapper also ships an `xwalk-command-line` asset with
-`--ignore-gpu-blacklist --disable-canvas-aa`: the Tegra 3 is on Chromium's
-GPU blacklist (without the flag drawing can silently fall back to slow
-software), and on the OUYA MV draws with PIXI's **canvas** renderer (WebGL is
-not available there, see TECHNICAL §4), where turning off canvas
-antialiasing measured **+39 % fps**. If you ever suspect a flag causes
-trouble on other devices, edit or delete
-`app/src/main/assets/xwalk-command-line` (it must keep **LF** line endings —
-`.gitattributes` enforces it).
+This wrapper also ships an `xwalk-command-line` asset with `--ignore-gpu-blacklist` (the Tegra 3 is on Chromium's
+GPU blacklist) and `--disable-canvas-aa`. Edit or delete `app/src/main/assets/xwalk-command-line` if a flag causes
+trouble on another device (it must keep **LF** line endings: `.gitattributes` enforces it).
 
 ---
 
@@ -158,12 +132,10 @@ optimizers (no TinyPNG account needed):
 | `optimize-audio.(bat\|sh) <game>/audio` | [ffmpeg](https://ffmpeg.org) | SE/ME/BGS → mono 22.05 kHz (4× less decoded RAM), BGM → sane bitrate |
 
 Run them on a **copy** of your project (they re-encode in place), then deploy.
-With `OuyaAudioFix`'s default formats (BGM = m4a, SFX = ogg), also delete
-`audio/bgm/*.ogg` and `audio/se|me|bgs/*.m4a` from the deployed folders.
+Sounds play from `.m4a` or `.ogg` (`.m4a` first): keep one of the two and delete the other from the deployed folders.
 
 Rules of thumb for OUYA-friendly games: avoid weather effects, fullscreen
-animated pictures and huge tilesets; keep BGS loops short (they live in RAM
-fully decoded); deploy **unencrypted** (decryption costs CPU on every load).
+animated pictures and huge tilesets; deploy **unencrypted** (decryption costs CPU on every load).
 
 ---
 
@@ -174,7 +146,7 @@ game.properties            # your game's name / package id / version
 build.bat, build.sh        # one-button local build
 docs/TECHNICAL.md          # full technical documentation
 .github/workflows/         # cloud build (fork → push → APK artifact)
-plugins/                   # the MV plugins to add to your project
+shim/                      # source of libGLESxw.so, which unlocks WebGL
 tools/                     # asset optimizers (pngquant / ffmpeg) + console debug tools
 app/
 ├─ libs/xwalk_core_library-23.53.589.4.aar   # Crosswalk runtime (committed)
@@ -182,7 +154,8 @@ app/
    ├─ assets/www/          # ← paste your MV web export here
    ├─ assets/xwalk-command-line
    ├─ java/…/MainActivity.java               # thin XWalkView shell (+ Menu key)
-   ├─ java/…/SoundBridge.java                # native SE player for OuyaSoundPool.js
+   ├─ java/…/AudioEngine.java                # all the game's sound
+   ├─ assets/ouya/         # scripts added to the game (boot, core, audio, WebGL)
    └─ res/                 # icons to replace + OUYA tile
 ```
 

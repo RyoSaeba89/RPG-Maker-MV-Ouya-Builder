@@ -12,6 +12,26 @@ if (!gpFile.exists()) {
 }
 gp.load(new FileInputStream(gpFile))
 
+// gradlew assembleDebug -Pgame="C:/path/to/export": builds that folder (the MV export, or the folder holding its
+// www) instead of app/src/main/assets/www. Name and package id come from the game's title, unless the
+// folder has its own game.properties.
+def exported = project.hasProperty('game') ? new File(project.property('game').toString()) : null
+def exportedWww = null
+if (exported != null) {
+    exportedWww = [exported, new File(exported, 'www')].find { new File(it, 'index.html').exists() }
+    if (exportedWww == null) throw new GradleException("No index.html in ${exported}: deploy the game for Web browsers first.")
+    def own = new File(exported, 'game.properties')
+    if (own.exists()) {
+        gp.load(new FileInputStream(own))
+    } else {
+        def title = new groovy.json.JsonSlurper().parse(new File(exportedWww, 'data/System.json'), 'UTF-8').gameTitle.toString().trim()
+        def id = java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFD).replaceAll(/[^A-Za-z0-9]/, '').toLowerCase()
+        if (id.isEmpty()) throw new GradleException("Cannot make a package id from the title '${title}': add a game.properties to ${exported}")
+        gp['appName'] = title.replace('\\', '').replace("'", "\\'").replace('"', '\\"')
+        gp['packageId'] = 'com.mvouya.g' + id
+    }
+}
+
 android {
     compileSdkVersion 30
 
@@ -48,6 +68,16 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
 
+    // libxwalkcore.so is in the AAR too: ours is the patched copy (see patchXwalk)
+    packagingOptions { pickFirst 'lib/armeabi-v7a/libxwalkcore.so' }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs += "$buildDir/xwalk"
+            if (exported != null) assets.srcDirs = ["$buildDir/ouya-assets"]
+        }
+    }
+
     lintOptions {
         abortOnError false          // the legacy Crosswalk AAR trips lint; don't fail the build on it
     }
@@ -62,4 +92,47 @@ android {
 
 dependencies {
     implementation(name: 'xwalk_core_library-23.53.589.4', ext: 'aar')
+}
+
+if (exported != null) {
+    task copyGame(type: Sync) {
+        into "$buildDir/ouya-assets"
+        from('src/main/assets') { exclude 'www/**' }
+        from(exportedWww) { into 'www'; exclude 'save/**' }
+    }
+    preBuild.dependsOn copyGame
+}
+
+// Crosswalk refuses WebGL on the OUYA only because the driver does not list GL_OES_packed_depth_stencil. Its library
+// loads "libGLESv2.so" by name: the packaged copy asks for our libGLESxw.so (shim/) instead. Nothing is recompiled.
+task patchXwalk {
+    def aar = file('libs/xwalk_core_library-23.53.589.4.aar')
+    def out = file("$buildDir/xwalk/armeabi-v7a/libxwalkcore.so")
+    inputs.file aar
+    outputs.file out
+    doLast {
+        def zip = new java.util.zip.ZipFile(aar)
+        byte[] lib = zip.getInputStream(zip.getEntry('jni/armeabi-v7a/libxwalkcore.so')).bytes
+        zip.close()
+        int at = 30667880
+        if (new String(lib, at, 12, 'ISO-8859-1') != 'libGLESv2.so') throw new GradleException('Unexpected libxwalkcore.so')
+        System.arraycopy('libGLESxw.so'.getBytes('ISO-8859-1'), 0, lib, at, 12)
+        out.parentFile.mkdirs()
+        out.bytes = lib
+    }
+}
+preBuild.dependsOn patchXwalk
+
+// The exported game stays untouched: the packaged copy of index.html also loads assets/ouya/boot.js,
+// which adds the OUYA scripts after the game's own plugins.
+android.applicationVariants.all { variant ->
+    variant.mergeAssetsProvider.get().doLast {
+        def html = new File(outputDir.get().asFile, 'www/index.html')
+        if (!html.exists()) throw new GradleException('No game: app/src/main/assets/www/index.html is missing')
+        def text = html.getText('UTF-8')
+        if (text.contains('../ouya/boot.js')) return
+        def patched = text.replaceFirst(/(?i)<script[^>]*src="js\/main\.js"/) { '<script type="text/javascript" src="../ouya/boot.js"></script>\n        ' + it }
+        if (patched == text) throw new GradleException('www/index.html does not load js/main.js: is it an RPG Maker MV web export?')
+        html.setText(patched, 'UTF-8')
+    }
 }

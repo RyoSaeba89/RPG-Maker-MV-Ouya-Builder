@@ -2,3 +2,4 @@
 # switch into "--switch<CR>", which Chromium ignores. Keep it LF everywhere.
 app/src/main/assets/xwalk-command-line text eol=lf
 *.sh text eol=lf
+*.bat text eol=crlf

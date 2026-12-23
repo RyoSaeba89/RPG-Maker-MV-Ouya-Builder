@@ -6,9 +6,7 @@ export in this folder, so that index.html sits directly here:
   app/src/main/assets/www/img/...
   app/src/main/assets/www/audio/...
 
-Before exporting from RPG Maker MV:
-  1. Add AudioUnlockScreen.js (TOP of the plugin list) and OuyaAudioFix.js
-     from the /plugins folder of this repo to your project's js/plugins/
-     and enable them in the Plugin Manager.
-  2. Turn OFF the MadeWithMV plugin (it conflicts with the audio unlock).
-  3. See /tools for the asset optimization scripts (strongly recommended).
+Or leave this folder alone and drop your export folder on build.bat.
+
+There is no plugin to install. The asset optimization scripts in /tools are
+strongly recommended before exporting.
