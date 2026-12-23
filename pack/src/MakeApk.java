@@ -25,9 +25,11 @@ public class MakeApk {
     public static void main(String[] a) {
         try {
             Path home = Paths.get(a[1]).toAbsolutePath().normalize();
+            intro(home);
             if (a[0].isEmpty() && !Files.exists(home.resolve("www/index.html")))
-                throw new Problem("No game found: put the www folder of your RPG Maker MV web export in\n" + home + "\nand run make-apk again.");
-            System.out.println("\nDone: " + make(a[0].isEmpty() ? home : Paths.get(a[0]), home));
+                throw new Problem("No game found: the www folder is missing in\n" + home + "\nAdd it, then run make-apk again.");
+            System.out.println("\nDone! Your signed APK:\n  " + make(a[0].isEmpty() ? home : Paths.get(a[0]), home)
+                    + "\nCopy it to the OUYA and open it there, or:\n  adb connect <ouya-ip>:5555\n  adb install -r \"<the APK>\"");
         } catch (Problem e) {
             System.err.println("\n[ERROR] " + e.getMessage());
             System.exit(1);
@@ -35,6 +37,39 @@ public class MakeApk {
             e.printStackTrace();
             System.exit(2);
         }
+    }
+
+    static void intro(Path home) {
+        boolean key = Files.exists(home.resolve("signing/keystore.properties"));
+        System.out.println(String.join("\n",
+            "============================================================",
+            "  RPG Maker MV -> OUYA : makes a signed APK of your game",
+            "============================================================",
+            "Put your files next to make-apk, in:",
+            "  " + home,
+            "",
+            "GAME       www              the folder made by RPG Maker MV",
+            "                            (File > Deployment > Web browsers)",
+            "",
+            "BANNER     banner.png       big picture of the game in the OUYA menu",
+            "                            PNG, 732x412. Without it: a plain \"MV\" picture",
+            "",
+            "ICON       icon.png         small icon, PNG, square, 192x192",
+            "                            Without it: the project's own icon",
+            "",
+            "SOUND      www/audio        music (bgm), ambience (bgs), jingles (me),",
+            "                            effects (se). Must be .m4a: RPG Maker MV",
+            "                            exports them, nothing to do",
+            "",
+            "VERSION    game.properties  version, build number, name, package id.",
+            "                            Add 1 to the build number for each update",
+            "",
+            "SIGNATURE  signing          " + (key ? "your own key is there and will be used." : "your own key will be created now, in this folder."),
+            "                            KEEP A COPY of this folder and do not share it:",
+            "                            without it you cannot update your game, and",
+            "                            players would lose their saves",
+            "============================================================"));
+        if (System.console() != null) System.console().readLine("%nPress Enter to make the APK (close this window to stop)... ");
     }
 
     static Path make(Path export, Path home) throws Exception {
@@ -55,11 +90,29 @@ public class MakeApk {
         try { code = Integer.parseInt(p.getProperty("versionCode", "1").trim()); } catch (NumberFormatException e) { throw new Problem("versionCode must be a whole number (2147483647 at most)"); }
         if (code < 1) throw new Problem("versionCode must be 1 or more");
         String version = p.getProperty("versionName", "1.0").trim();
-        System.out.println("Name    : " + name + "\nPackage : " + id + "\nVersion : " + version + " (" + code + ")");
+        System.out.println("\n[1/4] GAME\n  Folder  : " + www + "\n  Name    : " + name + "\n  Package : " + id + "\n  Version : " + version + ", build " + code
+                + "\n  (change them in " + (own != null ? own : export.resolve("game.properties")) + ")");
 
-        Path tile = icon(export, www, "ouya_icon.png"), icon = icon(export, www, "ic_launcher.png");
-        if (icon == null && Files.exists(www.resolve("icon/icon.png"))) icon = www.resolve("icon/icon.png");
-        if (tile == null) System.out.println("Note    : no ouya_icon.png (732x412) in the export folder, the default tile is used");
+        System.out.println("\n[2/4] PICTURES");
+        Path tile = picture(export, www, "banner.png", "ouya_icon.png"), icon = picture(export, www, "icon.png", "ic_launcher.png");
+        if (tile == null) System.out.println("  Banner  : none, a plain \"MV\" picture is used\n            To have yours in the OUYA menu: banner.png, 732x412, in " + export);
+        else {
+            int[] s = size(tile);
+            System.out.println("  Banner  : " + tile + " (" + s[0] + "x" + s[1] + ")");
+            if (s[0] != 732 || s[1] != 412) System.out.println("  WARNING : the OUYA menu expects 732x412, this banner may look stretched or blurred");
+        }
+        boolean fromGame = icon == null && Files.exists(www.resolve("icon/icon.png"));
+        if (fromGame) icon = www.resolve("icon/icon.png");
+        if (icon == null) System.out.println("  Icon    : none, a plain \"MV\" icon is used\n            To have yours: icon.png, square, 192x192, in " + export);
+        else {
+            int[] s = size(icon);
+            System.out.println("  Icon    : " + icon + " (" + s[0] + "x" + s[1] + ")" + (fromGame ? "\n            This is the project's own icon. To use another: icon.png, 192x192, in " + export : ""));
+            if (s[0] != s[1]) System.out.println("  WARNING : the icon should be square (192x192)");
+            if (s[0] > 512 || s[1] > 512) System.out.println("  WARNING : the icon is large, 192x192 is enough");
+        }
+
+        sounds(www);
+        System.out.println("\n[4/4] APK");
 
         UnaryOperator<String> names = s -> s.replace("com.mvouya.template", id).replace("MVOUYA_APP_NAME", name).replace("MVOUYA_VERSION", version);
         Path out = home.resolve("out"), unsigned = Files.createTempFile("mvouya", ".apk");
@@ -87,8 +140,52 @@ public class MakeApk {
         return apk;
     }
 
-    static Path icon(Path export, Path www, String name) {
-        return Stream.of(export, www).map(d -> d.resolve(name)).filter(Files::exists).findFirst().orElse(null);
+    static Path picture(Path export, Path www, String... names) {
+        return Stream.of(export, www).flatMap(d -> Stream.of(names).map(d::resolve)).filter(Files::exists).findFirst().orElse(null);
+    }
+
+    /** Width and height of a PNG, from its header. */
+    static int[] size(Path png) throws Exception {
+        try (DataInputStream in = new DataInputStream(Files.newInputStream(png))) {
+            if (in.readLong() != 0x89504e470d0a1a0aL) throw new EOFException();
+            in.readLong();
+            return new int[] {in.readInt(), in.readInt()};
+        } catch (EOFException e) {
+            throw new Problem(png + " is not a PNG picture. Open it in a picture editor and save it as PNG (renaming the file is not enough).");
+        }
+    }
+
+    static void sounds(Path www) throws IOException {
+        System.out.println("\n[3/4] MUSIC AND SOUNDS (www/audio, .m4a files)");
+        String[][] kinds = {{"bgm", "Music   "}, {"bgs", "Ambience"}, {"me", "Jingles "}, {"se", "Effects "}};
+        List<String> oggOnly = new ArrayList<>();
+        int copies = 0;
+        for (String[] k : kinds) {
+            Set<String> good = new TreeSet<>(), ogg = new TreeSet<>();
+            Path dir = www.resolve("audio").resolve(k[0]);
+            if (Files.isDirectory(dir)) try (Stream<Path> s = Files.walk(dir)) {
+                for (Path f : (Iterable<Path>) s.filter(Files::isRegularFile)::iterator) {
+                    String n = dir.relativize(f).toString().replace('\\', '/');
+                    int dot = n.lastIndexOf('.');
+                    if (dot < 0) continue;
+                    String ext = n.substring(dot + 1).toLowerCase(Locale.ROOT);
+                    if (ext.equals("m4a") || ext.equals("rpgmvm")) good.add(n.substring(0, dot));
+                    else if (ext.equals("ogg") || ext.equals("rpgmvo")) ogg.add(n.substring(0, dot));
+                }
+            }
+            copies += ogg.size();
+            ogg.removeAll(good);
+            copies -= ogg.size();
+            for (String n : ogg) oggOnly.add(k[0] + "/" + n);
+            System.out.println("  " + k[1] + ": " + good.size() + " ready" + (ogg.isEmpty() ? "" : ", " + ogg.size() + " only as .ogg"));
+        }
+        if (copies > 0) System.out.println("  Note    : " + copies + " .ogg copies are not used, delete them from www/audio for a smaller APK");
+        if (!oggOnly.isEmpty()) {
+            System.out.println("  WARNING : sounds without a .m4a file. They play, but music may loop or resume at the wrong place:");
+            for (String n : oggOnly.subList(0, Math.min(10, oggOnly.size()))) System.out.println("            " + n);
+            if (oggOnly.size() > 10) System.out.println("            and " + (oggOnly.size() - 10) + " more");
+            System.out.println("            Add the .m4a next to each .ogg, same name.");
+        }
     }
 
     static String title(Path www) throws Exception {
@@ -111,12 +208,12 @@ public class MakeApk {
         try (Stream<Path> s = Files.walk(www)) { s.filter(Files::isRegularFile).sorted().forEach(files::add); }
         for (Path f : files) {
             String rel = www.relativize(f).toString().replace('\\', '/');
-            if (rel.startsWith("save/") || rel.equals("game.properties") || rel.equals("ouya_icon.png") || rel.equals("ic_launcher.png")) continue;
+            if (rel.startsWith("save/") || rel.equals("game.properties") || rel.equals("ouya_icon.png") || rel.equals("ic_launcher.png") || rel.equals("banner.png") || rel.equals("icon.png")) continue;
             byte[] b = Files.readAllBytes(f);
             if (rel.equals("index.html")) b = index(new String(b, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8);
             add(zip, "assets/www/" + rel, b, STORED.contains(rel.substring(rel.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT)));
         }
-        System.out.println("Files   : " + files.size());
+        System.out.println("  Files   : " + files.size());
     }
 
     /** One more line in the packaged index.html: loads assets/ouya/boot.js just before the game starts. */
@@ -233,6 +330,7 @@ public class MakeApk {
     static void sign(Path in, Path out, Path home) throws Exception {
         Path conf = home.resolve("signing/keystore.properties");
         if (!Files.exists(conf)) newKey(conf);
+        else System.out.println("  Key     : your signing key, " + conf.getParent());
         Properties k = new Properties();
         try (Reader r = Files.newBufferedReader(conf)) { k.load(r); }
         for (String n : new String[] {"storeFile", "storePassword", "keyAlias", "keyPassword"})
@@ -265,6 +363,6 @@ public class MakeApk {
         String log = new String(p.getInputStream().readAllBytes(), Charset.defaultCharset());
         if (p.waitFor() != 0) throw new Problem("Cannot create the signing key: " + log);
         Files.write(conf, Arrays.asList("storeFile=my-key.p12", "storePassword=" + pass, "keyAlias=mygames", "keyPassword=" + pass));
-        System.out.println("Key     : created in " + conf.getParent() + "\n          KEEP A COPY of that folder: without it, an update cannot replace the installed game (saves would be lost).");
+        System.out.println("  Key     : your own signing key was created in " + conf.getParent() + "\n            KEEP A COPY of that folder: without it, an update cannot replace the installed game (saves would be lost).");
     }
 }

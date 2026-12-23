@@ -25,8 +25,16 @@ No Java, no Android SDK, no plugin and no internet needed.
    (64-bit PC) and unpack it.
 2. In RPG Maker MV: **File → Deployment → Web browsers**.
 3. Copy the `www` folder it creates into the pack, next to `make-apk`.
-4. Set your version in `game.properties` (and the name and package id if you want).
-5. Double-click **`make-apk.bat`** (Windows) or run **`./make-apk.sh`** (Linux). The signed APK is in `out`.
+4. Add your pictures and version, also next to `make-apk`:
+
+   | File | What it is | Without it |
+   |---|---|---|
+   | `banner.png` | big picture in the OUYA menu, 732×412 | a plain "MV" picture |
+   | `icon.png` | small icon, 192×192 | your project's icon |
+   | `game.properties` | version, build number, name, package id | file provided, version 1.0 |
+
+5. Double-click **`make-apk.bat`** (Windows) or run **`./make-apk.sh`** (Linux). It explains
+   what it needs, then lists the pictures, music and sounds it found and warns about what is missing. The signed APK is in `out`.
 
 > 🔑 The first run creates **your own release key** in the `signing` folder. Keep a copy and do not share it: an update
 > signed with another key cannot replace the installed game, and players would lose their saves.
@@ -79,12 +87,11 @@ Your gameplay plugins are kept as they are.
 
 ## 💡 Good to know
 
-- Sounds must be **`.m4a`** (MV exports them). You can delete the `.ogg` copies from `www`.
+- Music and sounds must be **`.m4a`** (MV exports them, encrypted ones work too). You can delete the `.ogg` copies.
 - The OUYA closes a game about a second after it leaves the screen: save before going to the OUYA menu.
 - The console has 1 GB of RAM: avoid huge pictures. `tools/optimize-images` ([pngquant](https://pngquant.org)) and
   `tools/optimize-audio` ([ffmpeg](https://ffmpeg.org)) shrink a **copy** of your project.
 - A missing picture no longer stops the game: it is shown empty and named in the log.
-- Your own tile and icon: `ouya_icon.png` (732×412) and `ic_launcher.png`, next to the `www` folder.
 - Not tested: GameStick, sleep and wake-up.
 
 <details>
