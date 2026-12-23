@@ -9,11 +9,29 @@ Drop your game in, press one button, get an APK.
   community. Validated on real OUYA hardware (Android 4.1.2, Tegra 3).
 - **No plugin to install:** the app adds its own scripts to your untouched export: WebGL rendering tuned for the
   Tegra 3, all sound played by Android, pad focus at launch, no touchpad screen.
-- **Two ways to build:** locally (`build.bat` / `build.sh`) or **in the cloud
-  with GitHub Actions** (zero install: fork → push → download the APK).
+- **Three ways to build:** the **ready-to-use pack** (nothing to install, no internet needed), locally from this
+  repository (`build.bat` / `build.sh`) or in the cloud with GitHub Actions.
 
 Full technical write-up (runtime choice, the MV audio-engine bugs and their
 fixes, build system, debugging): **[docs/TECHNICAL.md](docs/TECHNICAL.md)**.
+
+---
+
+## Quick start: the ready-to-use pack
+
+1. Download the pack for Windows or Linux (64-bit PC) from the
+   [Releases page](https://github.com/RyoSaeba89/RPG-Maker-MV-Ouya-Builder/releases) and unpack it.
+2. In RPG Maker MV: **File → Deployment → Web browsers**.
+3. Copy the export's `www` folder into the pack, next to `make-apk`, then double-click `make-apk.bat` (Windows) or run
+   `./make-apk.sh` (Linux).
+4. The signed APK is in the pack's `out` folder.
+
+Set the version (and the name and package id if you want) in the pack's `game.properties`.
+
+The first run creates your own release signing key in the pack's `signing` folder: **keep a copy of it**, an update signed with
+another key cannot replace the installed game. Icons and other details: see the pack's `README.txt`.
+
+The rest of this page is for building from the repository.
 
 ---
 
@@ -132,7 +150,7 @@ optimizers (no TinyPNG account needed):
 | `optimize-audio.(bat\|sh) <game>/audio` | [ffmpeg](https://ffmpeg.org) | SE/ME/BGS → mono 22.05 kHz (4× less decoded RAM), BGM → sane bitrate |
 
 Run them on a **copy** of your project (they re-encode in place), then deploy.
-Sounds play from `.m4a` or `.ogg` (`.m4a` first): keep one of the two and delete the other from the deployed folders.
+**Sounds must be `.m4a`** (MV exports them). The `.ogg` copies can be deleted from the deployed folders.
 
 Rules of thumb for OUYA-friendly games: avoid weather effects, fullscreen
 animated pictures and huge tilesets; deploy **unencrypted** (decryption costs CPU on every load).
@@ -146,6 +164,7 @@ game.properties            # your game's name / package id / version
 build.bat, build.sh        # one-button local build
 docs/TECHNICAL.md          # full technical documentation
 .github/workflows/         # cloud build (fork → push → APK artifact)
+pack/                      # source of the ready-to-use pack (pack/make-pack.sh <version>)
 shim/                      # source of libGLESxw.so, which unlocks WebGL
 tools/                     # asset optimizers (pngquant / ffmpeg) + console debug tools
 app/

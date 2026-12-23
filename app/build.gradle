@@ -12,6 +12,16 @@ if (!gpFile.exists()) {
 }
 gp.load(new FileInputStream(gpFile))
 
+// gradlew assembleRelease -Ptemplate: the empty, unsigned APK of the ready-to-use pack. pack/src/MakeApk.java replaces
+// these placeholders and adds the game.
+def template = project.hasProperty('template')
+if (template) {
+    gp['appName'] = 'MVOUYA_APP_NAME'
+    gp['packageId'] = 'com.mvouya.template'
+    gp['versionCode'] = '1954115685'
+    gp['versionName'] = 'MVOUYA_VERSION'
+}
+
 // gradlew assembleDebug -Pgame="C:/path/to/export": builds that folder (the MV export, or the folder holding its
 // www) instead of app/src/main/assets/www. Name and package id come from the game's title, unless the
 // folder has its own game.properties.
@@ -74,7 +84,7 @@ android {
     sourceSets {
         main {
             jniLibs.srcDirs += "$buildDir/xwalk"
-            if (exported != null) assets.srcDirs = ["$buildDir/ouya-assets"]
+            if (exported != null || template) assets.srcDirs = ["$buildDir/ouya-assets"]
         }
     }
 
@@ -85,7 +95,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.release
+            signingConfig template ? null : signingConfigs.release
         }
     }
 }
@@ -94,11 +104,11 @@ dependencies {
     implementation(name: 'xwalk_core_library-23.53.589.4', ext: 'aar')
 }
 
-if (exported != null) {
+if (exported != null || template) {
     task copyGame(type: Sync) {
         into "$buildDir/ouya-assets"
         from('src/main/assets') { exclude 'www/**' }
-        from(exportedWww) { into 'www'; exclude 'save/**' }
+        if (exported != null) from(exportedWww) { into 'www'; exclude 'save/**' }
     }
     preBuild.dependsOn copyGame
 }
@@ -126,7 +136,7 @@ preBuild.dependsOn patchXwalk
 // The exported game stays untouched: the packaged copy of index.html also loads assets/ouya/boot.js,
 // which adds the OUYA scripts after the game's own plugins.
 android.applicationVariants.all { variant ->
-    variant.mergeAssetsProvider.get().doLast {
+    if (!template) variant.mergeAssetsProvider.get().doLast {
         def html = new File(outputDir.get().asFile, 'www/index.html')
         if (!html.exists()) throw new GradleException('No game: app/src/main/assets/www/index.html is missing')
         def text = html.getText('UTF-8')

@@ -42,6 +42,6 @@ if exist "%AUDIO%\bgm" (
 )
 
 echo.
-echo [OK] Done. With OuyaAudioFix's default formats (BGM=m4a, SFX=ogg) you can
-echo      now DELETE audio\bgm\*.ogg and audio\se^|me^|bgs\*.m4a as well.
+echo [OK] Done. The OUYA app plays the .m4a files:
+echo      you can now DELETE every .ogg file in the deployed game's audio folder.
 endlocal

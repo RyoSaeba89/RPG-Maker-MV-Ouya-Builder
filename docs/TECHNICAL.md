@@ -120,6 +120,14 @@ inspects APKs. (AAPT2 still appends a harmless `-v4` version qualifier to the
 density folder; the OUYA launcher resolves the tile through the resource ID in
 the manifest meta-data, so this does not matter.)
 
+### The ready-to-use pack (`pack/`)
+
+`pack/make-pack.sh <version>` writes the Windows and Linux packs to `dist/`. Each holds a reduced Java 17 runtime
+(jlink, Eclipse Temurin), `template.apk` (`gradlew assembleRelease -Ptemplate`: the app without a game, unsigned),
+Google's `apksig` and `make-apk.jar` (`pack/src/MakeApk.java`). No Android SDK is needed: MakeApk rewrites the string
+pools of the compiled manifest and `resources.arsc` (name, package id, version), adds the game under `assets/www`
+with one more script line in `index.html`, aligns the uncompressed files to 4 bytes and signs (v1 + v2).
+
 ### GitHub Actions
 
 `.github/workflows/build-apk.yml` builds the debug APK on every push (JDK 17,
@@ -164,8 +172,8 @@ What replaces it: `assets/ouya/OuyaAudio.js` gives MV objects with the same inte
   Android 4.1 (1 MB limit), so they are decoded while they play, with their first 500 ms kept ready;
 - music, ambience and jingles are decoded while they play, with volume, pan, pitch, fades, position, and exact loops
   (`LOOPSTART` / `LOOPLENGTH` tags, or the whole file);
-- `.m4a`, `.ogg` and MV's encrypted files (`.rpgmvm`, `.rpgmvo`) are recognised. Encrypted files are decrypted once
-  into the app's cache (written from MV's format, **not tested on the console yet**);
+- the expected format is `.m4a` (or its encrypted form `.rpgmvm`, decrypted once into the app's cache). `.ogg` is only a
+  fallback: it plays, but Android 4.1 misplaces its loop points and resume position by up to 2 s;
 - the page's calls only queue work: starting a sound takes Android 4.1 several milliseconds.
 
 Focus and autoplay: `setMediaPlaybackRequiresUserGesture(false)` and `XWalkView.requestFocus()` in `MainActivity`.
