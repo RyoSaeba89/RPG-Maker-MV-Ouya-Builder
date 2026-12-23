@@ -133,8 +133,8 @@ with one more script line in `index.html`, aligns the uncompressed files to 4 by
 `.github/workflows/build-apk.yml` builds the debug APK on every push (JDK 17,
 SDK packages installed via `sdkmanager`) and uploads it as the `ouya-apk`
 artifact — so contributors can fork, push their game, and download an APK
-without installing anything locally. The workflow fails early with a clear
-message if `assets/www/index.html` is missing.
+without installing anything locally. The build is skipped with a warning
+if `assets/www/index.html` is missing.
 
 ### OUYA manifest specifics
 
@@ -190,16 +190,17 @@ Focus and autoplay: `setMediaPlaybackRequiresUserGesture(false)` and `XWalkView.
   pictures that do not repeat, four 2048x2048 tileset copies.
 - **`OuyaCore.js`** draws at the game's own size (816x624 by default); the display hardware enlarges it for free.
 - Frames really drawn per second on the test game (MV skips draws when it is late, so its own counter misleads):
-  maps 12-20 -> 50-57, menu 14 -> 60, battle 46 -> 54.
-- **Community plugins:** `KODERA_optimization.js` (faster core internals) and
-  Yanfly's `YEP_FpsSynchOption.js` (decouples engine updates from rendering —
-  removes the input-lag spiral when dropping below 60 fps).
+  maps 12-20 -> 44-58, menu 14 -> 60, battle 46 -> 54.
+- **Community speed-up plugins are not needed.** One run each on the OUYA, village map scrolling, game steps per second
+  (60 = right speed) / frames drawn per second: with `KODERA_optimization` and `YEP_FpsSynchOption` 48 / 44, without
+  KODERA 54 / 48, without YEP 60 / 47, without both 60 / 48. With its default setting, YEP makes one game step per
+  frame, so the game slows down below 60 fps; MV's own loop catches up. KODERA's faster loops bring no measurable gain.
 - **Images:** `tools/optimize-images.(bat|sh)` runs
   [pngquant](https://pngquant.org) over `img/` — 8-bit palette PNGs, 60–80 %
   smaller, no visible loss (offline equivalent of TinyPNG).
 - **Audio:** `tools/optimize-audio.(bat|sh)` re-encodes SE/ME/BGS to **mono
   22.05 kHz** (4× less decoded RAM, inaudible on TV speakers) and BGM to a
-  sane bitrate (AAC 128 kbps / vorbis q4).
+  sane bitrate (AAC 128 kbps).
 - **Game design:** avoid weather effects, animated fullscreen pictures and
   screen-wide tints; deploy
   **unencrypted** (decryption costs CPU on every single file load).
