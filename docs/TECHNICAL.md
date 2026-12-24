@@ -92,6 +92,9 @@ OUYA menu ends the game, it is not a crash.
 repository. The export is never modified: only the packaged copy of `index.html` gets one more line, which loads
 `assets/ouya/boot.js` just before `js/main.js`.
 
+`boot.js` lets MV load all the game's plugins, then adds `OuyaCore.js`, `OuyaAudio.js` and `OuyaWebGL.js` after them. No
+plugin of the game is disabled or changed (v2.0 to v2.2 skipped `TDDP_PreloadManager` and this project's old plugins).
+
 | Tool | Version | Note |
 |---|---|---|
 | Android Gradle Plugin | 7.4.2 | last major line that still builds `minSdk 16` |
@@ -100,7 +103,8 @@ repository. The export is never modified: only the packaged copy of `index.html`
 | minSdk / targetSdk | 16 / 21 | OUYA = API 16; target ≤22 avoids the runtime-permission model |
 | NDK | none | Crosswalk's `.so` files are prebuilt; we only package them |
 
-All per-game settings live in **`game.properties`** at the repo root;
+When building from the source (the pack asks questions instead, see below), all
+per-game settings live in **`game.properties`** at the repo root;
 `app/build.gradle` reads it and injects:
 
 - `packageId` → `applicationId` (the Java package of the shell stays
@@ -124,7 +128,7 @@ the manifest meta-data, so this does not matter.)
 
 `pack/make-pack.sh <version>` writes the Windows and Linux packs to `dist/`. Each holds a reduced Java 17 runtime
 (jlink, Eclipse Temurin), `template.apk` (`gradlew assembleRelease -Ptemplate`: the app without a game, unsigned),
-Google's `apksig` and `make-apk.jar` (`pack/src/MakeApk.java`). No Android SDK is needed: MakeApk rewrites the string
+Google's `apksig` and `make-apk.jar` (`pack/src/MakeApk.java`), plus the optional plugins of `pack/files/bonus`. No Android SDK is needed: MakeApk rewrites the string
 pools of the compiled manifest and `resources.arsc` (name, package id, version), adds the game under `assets/www`
 with one more script line in `index.html`, aligns the uncompressed files to 4 bytes and signs (v1 + v2).
 
@@ -200,9 +204,10 @@ Focus and autoplay: `setMediaPlaybackRequiresUserGesture(false)` and `XWalkView.
 - **GameStick (Mali-400/450).** PIXI asks for a WebGL canvas without alpha. There, Crosswalk leaves uncontrolled
   transparency in its buffers: the title flickers, then the screen stays black while the game runs. `OuyaCore.js` asks
   for alpha on these GPUs only; the picture stays opaque because PIXI clears to opaque black.
-- **`PrettySleekGauges`.** Its enemy bars, one picture as big as the screen, were cleared and drawn again at each game
-  step, and MV runs several steps per frame when it is late: 3 fps in battle on the GameStick. `OuyaWebGL.js` draws them
-  only when an enemy or a gauge changes, once per frame (compared: 0 pixel of difference): 18-21 fps.
+- **`PrettySleekGauges`** (not handled by the app). Its enemy bars, one picture as big as the screen, are cleared and
+  drawn again at each game step, and MV runs several steps per frame when it is late: 3 fps in battle on the GameStick.
+  The optional plugin `pack/files/bonus/PrettySleekGaugesFix.js` draws them only when an enemy or a gauge changes, once
+  per frame (compared: 0 pixel of difference): 18-21 fps.
 - **Animations** are MV's own, unchanged. A hue other than 0 recolours the whole picture in JavaScript at first use, and
   a flash recolours the enemy's picture at each step: both are slow on the GameStick.
 - Frames really drawn per second on the test game (MV skips draws when it is late, so its own counter misleads):
@@ -278,7 +283,7 @@ To carry saves over (root needed):
    resources there and the game crashes at startup with
    `Check failed: base::i18n::InitializeICU()`.
 
-Keep the release `.jks` and its passwords: every update must be signed with
+Keep the release key and its passwords (the `signing` folder of the pack): every update must be signed with
 the same key to install over the previous version (and keep its saves).
 
 ---

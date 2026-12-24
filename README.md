@@ -82,11 +82,19 @@ A few short hitches remain while maps scroll. The full story is in **[docs/TECHN
 |---|---|
 | `YEP_FpsSynchOption` | ❌ **Remove it.** The game slows down whenever the console draws under 60 fps (scrolling map: 54 game steps per second instead of 60). MV alone keeps the right speed. |
 | `KODERA_optimization` | ➖ **Useless here.** No measurable gain any more. |
-| `TDDP_PreloadManager` | 🚫 Ignored by the app: it loads everything in advance, too much for 1 GB of RAM. |
-| `PrettySleekGauges` | ✅ Keep it. Its enemy bars were drawn again 60 times per second for nothing; the app fixes it, same picture. |
-| `AudioUnlockScreen`, `OuyaAudioFix`, `OuyaSoundPool` | 🚫 Ignored by the app: this project's old plugins, now built in. |
+| `TDDP_PreloadManager` | ❌ **Remove it.** It loads everything in advance, too much for 1 GB of RAM, and stops the game at launch if its index file is missing. |
+| `AudioUnlockScreen`, `OuyaAudioFix`, `OuyaSoundPool`, `OuyaWebGL` | ❌ **Remove them.** This project's old plugins, now built in. |
 
-Your gameplay plugins are kept as they are.
+The app never disables or changes your plugins: removing one is up to you, in the Plugin Manager.
+
+### 🎁 Bonus: faster battles with `PrettySleekGauges`
+
+Optional, only for games that use this plugin with enemy bars: it draws them again at every game step, even when nothing
+changes. Measured with 3 enemies: **19 → 52 fps** on the OUYA, **3 → 21** on the GameStick, same picture.
+
+1. Copy `bonus/PrettySleekGaugesFix.js` from the pack into the `js/plugins` folder of your project.
+2. In RPG Maker, open the **Plugin Manager** and add it **below** `PrettySleekGauges`.
+3. Export again, then run `make-apk`.
 
 ## 🕹️ Controls
 
@@ -110,7 +118,7 @@ Your gameplay plugins are kept as they are.
 ## 📺 GameStick
 
 The same APK runs on the PlayJam **GameStick** (Mali-400). Measured on the game above: title and menu 21 fps, maps 23-25,
-battle 18-21, at the right game speed. The pad, the sound and a full playthrough are not tested there.
+battle 18-21 (with the bonus plugin above, 3 without it). The pad, the sound and a full playthrough are not tested there.
 
 - Animations with a **hue** other than 0 freeze the game for several seconds the first time they play. Save the picture
   already coloured and set the hue to 0 in RPG Maker.

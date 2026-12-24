@@ -18,6 +18,9 @@ or with adb:  adb connect <ouya-ip>:5555  then  adb install -r "out/<name>.apk"
 
 No plugin to add to your game. Nothing in your export is changed.
 
+BONUS (optional): bonus/PrettySleekGaugesFix.js makes battles faster in games that use
+the PrettySleekGauges plugin with enemy bars. How to add it: at the top of the file.
+
 PICTURES (PNG files, next to the www folder)
   banner.png   732x412   the big picture of your game in the OUYA menu.
                          Without it: a plain "MV" picture.
