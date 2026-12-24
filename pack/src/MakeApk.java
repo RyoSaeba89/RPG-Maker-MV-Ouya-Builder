@@ -26,9 +26,13 @@ public class MakeApk {
         try {
             Path home = Paths.get(a[1]).toAbsolutePath().normalize();
             intro(home);
-            if (a[0].isEmpty() && !Files.exists(home.resolve("www/index.html")))
-                throw new Problem("No game found: the www folder is missing in\n" + home + "\nAdd it, then run make-apk again.");
-            System.out.println("\nDone! Your signed APK:\n  " + make(a[0].isEmpty() ? home : Paths.get(a[0]), home)
+            while (a[0].isEmpty() && !Files.exists(home.resolve("www/index.html"))) {
+                String missing = "No game found: the www folder is missing in\n  " + home;
+                if (KEYBOARD == null) throw new Problem(missing + "\nAdd it, then run make-apk again.");
+                System.out.println("\n" + missing + "\nIn RPG Maker MV: File > Deployment > Web browsers, then copy the www folder it creates there.");
+                read("Press Enter when it is done (or close this window to stop)... ");
+            }
+            System.out.println("\nDone! Your signed APK:\n  " + make(a[0].isEmpty() ? home : Paths.get(a[0]).toAbsolutePath(), home)
                     + "\nCopy it to the OUYA and open it there, or:\n  adb connect <ouya-ip>:5555\n  adb install -r \"<the APK>\"");
         } catch (Problem e) {
             System.err.println("\n[ERROR] " + e.getMessage());
@@ -40,7 +44,6 @@ public class MakeApk {
     }
 
     static void intro(Path home) {
-        boolean key = Files.exists(home.resolve("signing/keystore.properties"));
         System.out.println(String.join("\n",
             "============================================================",
             "  RPG Maker MV -> OUYA : makes a signed APK of your game",
@@ -48,52 +51,160 @@ public class MakeApk {
             "Put your files next to make-apk, in:",
             "  " + home,
             "",
-            "GAME       www              the folder made by RPG Maker MV",
-            "                            (File > Deployment > Web browsers)",
+            "  www          NEEDED. The folder made by RPG Maker MV",
+            "               (File > Deployment > Web browsers)",
+            "  banner.png   big picture of the game in the OUYA menu, 732x412",
+            "               Without it: a plain \"MV\" picture",
+            "  icon.png     small icon, square, 192x192",
+            "               Without it: the project's own icon",
             "",
-            "BANNER     banner.png       big picture of the game in the OUYA menu",
-            "                            PNG, 732x412. Without it: a plain \"MV\" picture",
-            "",
-            "ICON       icon.png         small icon, PNG, square, 192x192",
-            "                            Without it: the project's own icon",
-            "",
-            "SOUND      www/audio        music (bgm), ambience (bgs), jingles (me),",
-            "                            effects (se). Must be .m4a: RPG Maker MV",
-            "                            exports them, nothing to do",
-            "",
-            "VERSION    game.properties  version, build number, name, package id.",
-            "                            Add 1 to the build number for each update",
-            "",
-            "SIGNATURE  signing          " + (key ? "your own key is there and will be used." : "your own key will be created now, in this folder."),
-            "                            KEEP A COPY of this folder and do not share it:",
-            "                            without it you cannot update your game, and",
-            "                            players would lose their saves",
+            "Then answer 4 short questions. The answers are already filled in:",
+            "if you are not sure, just press Enter.",
             "============================================================"));
-        if (System.console() != null) System.console().readLine("%nPress Enter to make the APK (close this window to stop)... ");
+    }
+
+    //---------------------------------------------------------------- questions
+
+    /** The player's keyboard; null when nobody is there to answer (script): the proposed answers are used. */
+    static final BufferedReader KEYBOARD = System.console() != null ? new BufferedReader(System.console().reader())
+            : System.getenv("MVOUYA_ASK") != null ? new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)) : null;
+
+    static String read(String prompt) throws Exception {
+        System.out.print(prompt);
+        System.out.flush();
+        String s = KEYBOARD.readLine();
+        if (s == null) throw new Problem("Stopped: no answer.");
+        return s.trim();
+    }
+
+    interface Check { /** What is wrong with this answer, or null. */ String error(String answer) throws Exception; }
+
+    /** Asks until the answer is right. Enter alone takes the proposed one. */
+    static String ask(String title, String help, String proposed, Check check) throws Exception {
+        if (KEYBOARD == null) {
+            String error = check.error(proposed);
+            if (error != null) throw new Problem(title + ": " + error);
+            return proposed;
+        }
+        System.out.println("\n" + title + "\n  " + help.replace("\n", "\n  "));
+        while (true) {
+            String s = read("  Enter = [" + proposed + "]  or type another: ");
+            if (s.isEmpty()) s = proposed;
+            // the console of older Windows versions loses accented letters
+            String error = s.indexOf('\0') >= 0 || s.indexOf('\uFFFD') >= 0
+                    ? "this window cannot read accented letters. Type it without accents, or set it as the game title\n  in RPG Maker (Database > System) and export again." : check.error(s);
+            if (error == null) return s;
+            System.out.println("  Not possible: " + error);
+        }
+    }
+
+    static boolean yes(String question) throws Exception {
+        while (true) {
+            String s = read(question + " (y/n): ").toLowerCase(Locale.ROOT);
+            if (s.equals("y") || s.equals("yes")) return true;
+            if (s.equals("n") || s.equals("no")) return false;
+        }
+    }
+
+    static Properties load(Path f) throws IOException {
+        Properties p = new Properties();
+        try (Reader r = Files.newBufferedReader(f)) { p.load(r); }
+        return p;
+    }
+
+    /** What was answered the last time for this game (settings/, one file per game), or an empty list. */
+    static Properties lastTime(Path home, String title) throws Exception {
+        List<Properties> games = new ArrayList<>();
+        Path dir = home.resolve("settings");
+        if (Files.isDirectory(dir)) try (Stream<Path> s = Files.list(dir)) {
+            for (Path f : (Iterable<Path>) s.filter(f -> f.toString().endsWith(".properties"))
+                    .sorted(Comparator.comparingLong((Path f) -> -f.toFile().lastModified()))::iterator) games.add(load(f));
+        }
+        for (Properties g : games) if (title.equals(g.getProperty("title"))) return g;
+        if (games.isEmpty() || KEYBOARD == null) return new Properties();
+        System.out.println("\nTHIS GAME IS NEW HERE: \"" + title + "\"\n  Is it a new game, or a new title for a game you already made?\n    Enter = a new game");
+        for (int i = 0; i < games.size(); i++) System.out.println("    " + (i + 1) + " = an update of \"" + games.get(i).getProperty("appName") + "\"");
+        while (true) {
+            String s = read("  Your choice: ");
+            if (s.isEmpty()) return new Properties();
+            if (s.matches("[1-9][0-9]{0,3}") && Integer.parseInt(s) <= games.size()) return games.get(Integer.parseInt(s) - 1);
+        }
+    }
+
+    /** 1.0 -> 1.1, 2.9 -> 2.10 */
+    static String next(String version) {
+        Matcher m = Pattern.compile("^(.*?)([0-9]{1,8})$").matcher(version);
+        return m.find() ? m.group(1) + (Integer.parseInt(m.group(2)) + 1) : version;
+    }
+
+    static String defaultId(String title) {
+        String s = Normalizer.normalize(title, Normalizer.Form.NFD).replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
+        return "com.mvouya.g" + (s.isEmpty() ? "ame" + Integer.toHexString(title.hashCode()) : s.substring(0, Math.min(60, s.length())));
+    }
+
+    static String idError(String id) {
+        if (id.length() > 100) return "100 characters at most.";
+        return id.matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+") ? null
+                : "use words joined by dots, each starting with a letter, without spaces or accents.\n  Example: com.mystudio.mygame";
+    }
+
+    static Properties settings(Path export, Path www, Path home) throws Exception {
+        String title = title(www);
+        Properties last = lastTime(home, title);
+        boolean update = last.containsKey("versionCode");
+        // game.properties, filled in by hand: the way of the older packs, still read for a game never made with this one
+        Path old = update ? null : Stream.of(export, www).map(d -> d.resolve("game.properties")).filter(Files::exists)
+                .filter(f -> !f.getParent().equals(home) || !Files.isDirectory(home.resolve("settings"))).findFirst().orElse(null);
+        if (old != null) last = load(old);
+        String oldId = last.getProperty("packageId", defaultId(title)).trim();
+        final String known = update ? oldId : null;
+        int lastBuild = 0;
+        try { if (update) lastBuild = Integer.parseInt(last.getProperty("versionCode").trim()); } catch (NumberFormatException e) { update = false; }
+        final int least = Math.max(1, lastBuild);
+
+        if (update) System.out.println("\nWELCOME BACK! Last APK of \"" + last.getProperty("appName") + "\": version " + last.getProperty("versionName") + ", build " + lastBuild
+                + ".\nThe answers for an update are ready: press Enter 4 times.");
+        Properties p = new Properties();
+        do {
+            p.setProperty("title", title);
+            p.setProperty("appName", ask("1/4 NAME OF THE GAME", "Shown under the icon on the console.", p.getProperty("appName", last.getProperty("appName", title)).trim(),
+                    s -> s.isEmpty() ? "the game needs a name." : s.length() > 100 ? "100 characters at most." : null));
+            p.setProperty("versionName", ask("2/4 VERSION", "The number players see, for example 1.0, then 1.1 for the next one.",
+                    p.getProperty("versionName", update ? next(last.getProperty("versionName", "1.0")) : last.getProperty("versionName", "1.0")).trim(),
+                    s -> s.isEmpty() || s.length() > 50 ? "1 to 50 characters." : null));
+            p.setProperty("versionCode", ask("3/4 BUILD NUMBER", "A counter for the console: 1 for the first APK, then 1 more each time.\nThe console refuses an update with a smaller number.",
+                    p.getProperty("versionCode", update ? "" + (lastBuild == Integer.MAX_VALUE ? lastBuild : lastBuild + 1) : last.getProperty("versionCode", "1")).trim(), s -> {
+                        try { if (Integer.parseInt(s) >= least) return null; } catch (NumberFormatException e) { /* said below */ }
+                        return "type a whole number, " + least + " or more.";
+                    }));
+            while (true) {
+                p.setProperty("packageId", ask("4/4 PACKAGE NAME", "The unique id of your game for Android. Players do not see it.\nNever change it once the game is released: players would lose their saves.",
+                        p.getProperty("packageId", oldId), s -> {
+                            Path other = home.resolve("settings").resolve(s + ".properties");
+                            if (idError(s) != null) return idError(s);
+                            return s.equals(known) || !Files.exists(other) ? null
+                                    : "it is already used by your game \"" + load(other).getProperty("appName") + "\": one would replace the other on the console.";
+                        }));
+                if (!update || KEYBOARD == null || p.getProperty("packageId").equals(oldId)) break;
+                if (yes("  This is not the package name of the last APK (" + oldId + ").\n  The console will see another game, without the players' saves. Are you sure?")) break;
+                p.setProperty("packageId", oldId);
+            }
+            System.out.println("\n------------------------------------------------------------\n  Name    : " + p.getProperty("appName") + "\n  Version : " + p.getProperty("versionName")
+                    + ", build " + p.getProperty("versionCode") + "\n  Package : " + p.getProperty("packageId") + "\n  Folder  : " + www
+                    + "\n------------------------------------------------------------");
+        } while (KEYBOARD != null && !yes("Is everything right?"));
+        return p;
     }
 
     static Path make(Path export, Path home) throws Exception {
         Path www = Files.exists(export.resolve("index.html")) ? export : export.resolve("www");
         if (!Files.exists(www.resolve("index.html")))
             throw new Problem("No index.html in " + export + "\nIn RPG Maker MV: File > Deployment > Web browsers, then give the folder it creates.");
-        Properties p = new Properties();
-        Path own = Stream.of(export, www).map(d -> d.resolve("game.properties")).filter(Files::exists).findFirst().orElse(null);
-        if (own != null) try (Reader r = Files.newBufferedReader(own)) { p.load(r); }
+        Properties p = settings(export, www, home);
+        String name = p.getProperty("appName"), id = p.getProperty("packageId"), version = p.getProperty("versionName");
+        int code = Integer.parseInt(p.getProperty("versionCode"));
 
-        String title = title(www);
-        String name = p.getProperty("appName", title).trim();
-        String id = p.getProperty("packageId", "com.mvouya.g" + Normalizer.normalize(title, Normalizer.Form.NFD).replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT)).trim();
-        if (name.isEmpty()) throw new Problem("The game has no title: set one in RPG Maker, or appName in " + export.resolve("game.properties"));
-        if (!id.matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+") || id.length() > 100 || id.equals("com.mvouya.g"))
-            throw new Problem("\"" + id + "\" is not a valid package id: put a line like  packageId=com.mystudio.mygame  in " + export.resolve("game.properties"));
-        int code;
-        try { code = Integer.parseInt(p.getProperty("versionCode", "1").trim()); } catch (NumberFormatException e) { throw new Problem("versionCode must be a whole number (2147483647 at most)"); }
-        if (code < 1) throw new Problem("versionCode must be 1 or more");
-        String version = p.getProperty("versionName", "1.0").trim();
-        System.out.println("\n[1/4] GAME\n  Folder  : " + www + "\n  Name    : " + name + "\n  Package : " + id + "\n  Version : " + version + ", build " + code
-                + "\n  (change them in " + (own != null ? own : export.resolve("game.properties")) + ")");
-
-        System.out.println("\n[2/4] PICTURES");
+        System.out.println("\n[1/3] PICTURES");
         Path tile = picture(export, www, "banner.png", "ouya_icon.png"), icon = picture(export, www, "icon.png", "ic_launcher.png");
         if (tile == null) System.out.println("  Banner  : none, a plain \"MV\" picture is used\n            To have yours in the OUYA menu: banner.png, 732x412, in " + export);
         else {
@@ -112,7 +223,7 @@ public class MakeApk {
         }
 
         sounds(www);
-        System.out.println("\n[4/4] APK");
+        System.out.println("\n[3/3] APK");
 
         UnaryOperator<String> names = s -> s.replace("com.mvouya.template", id).replace("MVOUYA_APP_NAME", name).replace("MVOUYA_VERSION", version);
         Path out = home.resolve("out"), unsigned = Files.createTempFile("mvouya", ".apk");
@@ -137,6 +248,10 @@ public class MakeApk {
         } finally {
             Files.deleteIfExists(unsigned);
         }
+        Path saved = home.resolve("settings").resolve(id + ".properties");      // proposed the next time
+        Files.createDirectories(saved.getParent());
+        try (Writer w = Files.newBufferedWriter(saved)) { p.store(w, "Written by make-apk: your last answers for this game"); }
+        System.out.println("  Answers : saved for the next time in " + saved.getParent());
         return apk;
     }
 
@@ -156,7 +271,7 @@ public class MakeApk {
     }
 
     static void sounds(Path www) throws IOException {
-        System.out.println("\n[3/4] MUSIC AND SOUNDS (www/audio, .m4a files)");
+        System.out.println("\n[2/3] MUSIC AND SOUNDS (www/audio, .m4a files)");
         String[][] kinds = {{"bgm", "Music   "}, {"bgs", "Ambience"}, {"me", "Jingles "}, {"se", "Effects "}};
         List<String> oggOnly = new ArrayList<>();
         int copies = 0;

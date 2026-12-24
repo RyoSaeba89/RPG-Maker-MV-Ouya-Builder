@@ -33,7 +33,7 @@ for os in windows linux; do
         --no-header-files --no-man-pages --output $P/runtime
     cp $B/make-apk.jar $DL/apksig.jar $P/lib/
     cp app/build/outputs/apk/release/app-release-unsigned.apk $P/lib/template.apk
-    cp -r pack/files/licenses pack/files/README.txt pack/files/game.properties $P/
+    cp -r pack/files/licenses pack/files/README.txt $P/
     echo "$VERSION" > $P/version.txt
 done
 sed 's/\r*$/\r/' pack/files/make-apk.bat > $B/windows/$N/make-apk.bat

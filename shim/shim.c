@@ -1,6 +1,7 @@
 /* Sits between Crosswalk and the Tegra 3 driver: provides GL_OES_packed_depth_stencil,
  * which Chromium requires for WebGL and the driver lacks. A packed renderbuffer is
- * a STENCIL_INDEX8 one plus a companion DEPTH_COMPONENT16 one. */
+ * a STENCIL_INDEX8 one plus a companion DEPTH_COMPONENT16 one. A driver that has the extension (Mali-400) is left
+ * alone: it may refuse separate buffers. */
 #include <dlfcn.h>
 #include <string.h>
 #include <stdlib.h>
@@ -28,10 +29,20 @@ __attribute__((constructor)) static void init(void){
   r_getString=dlsym(h,"glGetString"); r_storage=dlsym(h,"glRenderbufferStorage");
   r_attach=dlsym(h,"glFramebufferRenderbuffer"); r_delete=dlsym(h,"glDeleteRenderbuffers");
 }
+static int native_packed(void){   /* only called with a current context */
+  static int n=-1;
+  if(n<0){
+    const char *s=(const char*)r_getString(GL_EXTENSIONS);
+    if(!s) return 0;
+    n=strstr(s,"GL_OES_packed_depth_stencil")!=0;
+    LOG("%s, packed depth stencil: %s",(const char*)r_getString(GL_RENDERER),n?"driver":"emulated");
+  }
+  return n;
+}
 const GLubyte *glGetString(GLenum e){
   const GLubyte *s=r_getString(e);
   char v[PROP_VALUE_MAX]="";__system_property_get("debug.glshim",v);if(v[0]=='0')return s;
-  if(e!=GL_EXTENSIONS||!s||strstr((const char*)s,"GL_OES_packed_depth_stencil")) return s;
+  if(e!=GL_EXTENSIONS||!s||native_packed()) return s;
   static char *ext;
   pthread_mutex_lock(&mu);
   if(!ext){ ext=malloc(strlen((const char*)s)+40); strcpy(ext,(const char*)s); strcat(ext," GL_OES_packed_depth_stencil"); LOG("ext: %s",ext); }
@@ -39,6 +50,7 @@ const GLubyte *glGetString(GLenum e){
   return (const GLubyte*)ext;
 }
 void glRenderbufferStorage(GLenum t,GLenum f,GLsizei w,GLsizei h){
+  if(native_packed()){ r_storage(t,f,w,h); return; }
   GLint rb=0; glGetIntegerv(GL_RENDERBUFFER_BINDING,&rb);
   pthread_mutex_lock(&mu);
   int i=find(rb);

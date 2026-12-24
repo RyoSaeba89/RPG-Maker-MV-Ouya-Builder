@@ -12,16 +12,19 @@ rem                     Without it: a plain "MV" picture.
 rem    icon.png         The small icon. PNG, square, 192x192.
 rem                     Without it: the project's icon
 rem                     (www\icon\icon.png).
-rem    game.properties  Version, build number, name, package id.
+rem
+rem  It then asks the name, version, build number and package
+rem  name of your game. The answers are already filled in: press
+rem  Enter. They are kept in settings\ for your next update.
 rem
 rem  Music and sounds come from www\audio. They must be .m4a,
 rem  which RPG Maker MV exports (.rpgmvm if encrypted). This
 rem  tool lists the sounds that are only there as .ogg.
 rem
 rem  The APK goes to out\, your signing key to signing\
-rem  (keep a copy of that folder!).
+rem  (keep a copy of that folder and of settings\!).
 rem  You can also drop an export folder on this file: the
-rem  pictures and game.properties are then read from there.
+rem  pictures are then read from there.
 rem ============================================================
 setlocal
 chcp 65001 >nul

@@ -128,6 +128,13 @@ Google's `apksig` and `make-apk.jar` (`pack/src/MakeApk.java`). No Android SDK i
 pools of the compiled manifest and `resources.arsc` (name, package id, version), adds the game under `assets/www`
 with one more script line in `index.html`, aligns the uncompressed files to 4 bytes and signs (v1 + v2).
 
+MakeApk asks the name, version, build number and package id; Enter takes the proposed answer. They are saved after a
+successful build in `settings/<package id>.properties`, with the game's RPG Maker title, which finds them again the next
+time (last number of the version + 1, build + 1). A smaller build number, or the package id of another game, is refused.
+`game.properties` (packs 2.0 and 2.1) is still read for a game never made with this pack: always in a dropped export
+folder, next to `make-apk` only while `settings` does not exist. Without a keyboard (script) the proposed answers are
+used; `MVOUYA_ASK=1` reads the answers from the standard input. `pack/test-make-apk.sh` checks all this.
+
 ### GitHub Actions
 
 `.github/workflows/build-apk.yml` builds the debug APK on every push (JDK 17,
@@ -184,11 +191,20 @@ Focus and autoplay: `setMediaPlaybackRequiresUserGesture(false)` and `XWalkView.
 
 - **WebGL** works. Crosswalk refuses it only because the driver does not list `GL_OES_packed_depth_stencil`.
   `libGLESxw.so` (source in `shim/`) forwards every GLES2 call to the driver, adds that name and emulates the packed
-  buffer with an 8-bit stencil and a 16-bit depth one. The build changes one library name in the packaged
+  buffer with an 8-bit stencil and a 16-bit depth one; a driver that has the extension (Mali-400) is left alone. The
+  build changes one library name in the packaged
   `libxwalkcore.so` so that Crosswalk loads it (`patchXwalk` in `app/build.gradle`); nothing is recompiled.
 - **`OuyaWebGL.js`** removes GPU work MV does for nothing: neutral tone filter, window pass, repeating shader on
   pictures that do not repeat, four 2048x2048 tileset copies.
 - **`OuyaCore.js`** draws at the game's own size (816x624 by default); the display hardware enlarges it for free.
+- **GameStick (Mali-400/450).** PIXI asks for a WebGL canvas without alpha. There, Crosswalk leaves uncontrolled
+  transparency in its buffers: the title flickers, then the screen stays black while the game runs. `OuyaCore.js` asks
+  for alpha on these GPUs only; the picture stays opaque because PIXI clears to opaque black.
+- **`PrettySleekGauges`.** Its enemy bars, one picture as big as the screen, were cleared and drawn again at each game
+  step, and MV runs several steps per frame when it is late: 3 fps in battle on the GameStick. `OuyaWebGL.js` draws them
+  only when an enemy or a gauge changes, once per frame (compared: 0 pixel of difference): 18-21 fps.
+- **Animations** are MV's own, unchanged. A hue other than 0 recolours the whole picture in JavaScript at first use, and
+  a flash recolours the enemy's picture at each step: both are slow on the GameStick.
 - Frames really drawn per second on the test game (MV skips draws when it is late, so its own counter misleads):
   maps 12-20 -> 44-58, menu 14 -> 60, battle 46 -> 54.
 - **Community speed-up plugins are not needed.** One run each on the OUYA, village map scrolling, game steps per second

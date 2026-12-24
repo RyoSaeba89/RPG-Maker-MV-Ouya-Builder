@@ -7,6 +7,21 @@
     // MV asks for the slow canvas renderer on every mobile device. WebGL works here.
     SceneManager.shouldUseCanvasRenderer = function() { return false; };
 
+    // Mali-400/450 (GameStick): Crosswalk leaves random transparency in a WebGL canvas asked without alpha, and the
+    // game flickers, then turns black. With alpha the canvas stays opaque, because PIXI clears it to opaque black.
+    var getContext = HTMLCanvasElement.prototype.getContext;
+    function isMali400() {
+        var gl = getContext.call(document.createElement('canvas'), 'webgl');
+        var info = gl && gl.getExtension('WEBGL_debug_renderer_info');
+        return !!info && /Mali-4/.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
+    }
+    if (isMali400()) {
+        HTMLCanvasElement.prototype.getContext = function(type, options) {
+            if (/webgl/.test(type) && options && options.alpha === false) options.alpha = true;
+            return getContext.apply(this, arguments);
+        };
+    }
+
     // A missing picture cannot come back in an APK: go on with an empty one instead of a "Loading Error" screen.
     var requestImage = Bitmap.prototype._requestImage;
     Bitmap.prototype._requestImage = function(url) {
